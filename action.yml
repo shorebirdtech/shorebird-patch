@@ -85,10 +85,11 @@ runs:
           exit 0
         fi
 
-        GREP_MATCH="$(grep -m1 -Ei "Published Patch (.*)" "$LOG" || true)"
-        if [[ -n "$GREP_MATCH" ]]; then
-          # Strip the non-number characters from the line
-          PATCH_NUMBER="$(echo "$GREP_MATCH" | sed -E 's/^.+ Published Patch (.*)\!$/\1/')"
+        # The CLI prints e.g. "✅ Published patch 1 (Android)!" (since
+        # shorebird#4484, 11-25) or "✅ Published Patch 1!" (older CLIs).
+        # Take the number after "Published patch", in either case.
+        PATCH_NUMBER="$(grep -m1 -oEi "Published patch [0-9]+" "$LOG" | grep -oE "[0-9]+$" || true)"
+        if [[ -n "$PATCH_NUMBER" ]]; then
           echo "patch-number=$PATCH_NUMBER" >> "$GITHUB_OUTPUT"
         else
           echo "Failed to create patch"
