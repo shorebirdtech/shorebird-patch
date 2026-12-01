@@ -49,4 +49,4 @@ The actions outputs the following:
 
 ## Requirements
 
-With Shorebird CLI 1.6.125 or newer, the action reads the patch number from `shorebird patch --json`, which needs `jq` on the runner. GitHub-hosted runners have it. Older CLIs are read as before, without `jq`.
+With Shorebird CLI 1.6.152 or newer and `jq` on the runner, the action reads the patch number from `shorebird patch --json`. GitHub-hosted runners have `jq`. With an older CLI, or without `jq`, it reads the CLI's log as before.

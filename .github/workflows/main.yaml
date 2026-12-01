@@ -82,7 +82,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/stub"
           cat > "$RUNNER_TEMP/stub/shorebird" <<'STUB'
           #!/usr/bin/env bash
-          [[ "$1" == "--version" ]] && { echo "Shorebird 1.6.151 • git@github.com:shorebirdtech/shorebird.git"; exit 0; }
+          [[ "$1" == "--version" ]] && { echo "Shorebird 1.6.152 • git@github.com:shorebirdtech/shorebird.git"; exit 0; }
           printf '[%s]' "$@" > "$RUNNER_TEMP/argv.txt"
           echo "Building patch..." >&2
           for arg in "$@"; do
@@ -119,40 +119,59 @@ jobs:
 
   output:
     # Pins how patch-number is read from what the CLI prints, using a stub
-    # `shorebird` that reports `version` and prints `stdout` then exits with
-    # `exit`: the --json result from CLI 1.6.125 on, the log line before it.
+    # `shorebird` whose `--version` prints `version` (a version alone reads as
+    # "Shorebird <version> • ...") and which prints `stdout`, then exits with
+    # `exit`: the --json result from CLI 1.6.152 on, the log before it.
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, ubuntu-latest, windows-latest]
         case:
           - name: published
-            stdout: '{"status":"success","data":{"patches":[{"platform":"android","patch_number":3,"already_published":false}]},"meta":{"version":"1.6.151"}}'
+            stdout: "{\"status\":\"success\",\"data\":{\"patches\":[{\"platform\":\"android\",\"patch_number\":3,\"already_published\":false}]}}"
             expected: "3"
           - name: already-published
-            stdout: '{"status":"success","data":{"patches":[{"platform":"android","patch_number":3,"already_published":true}]}}'
+            stdout: "{\"status\":\"success\",\"data\":{\"patches\":[{\"platform\":\"android\",\"patch_number\":3,\"already_published\":true}]}}"
+            expected: "3"
+          - name: stray-line
+            stdout: "stray line\n{\"status\":\"success\",\"data\":{\"patches\":[{\"platform\":\"android\",\"patch_number\":3,\"already_published\":false}]}}"
             expected: "3"
           - name: dry-run
-            stdout: '{"status":"success","data":{"dry_run":true,"platform":"android"}}'
+            args: "--dry-run"
+            stdout: "{\"status\":\"success\",\"data\":{\"dry_run\":true,\"platform\":\"android\"}}"
             expected: ""
             succeeds: true
           - name: error
-            stdout: '{"status":"error","error":{"code":"precondition_failed","message":"No release found","hint":"Run shorebird release first."}}'
+            stdout: "{\"status\":\"error\",\"error\":{\"code\":\"precondition_failed\",\"message\":\"No release found\"}}"
             exit: 70
             expected: ""
           - name: no-result
             stdout: "✅ Published patch 3 (Android)!"
             expected: ""
-          - name: old-cli
-            version: 1.6.120
-            stdout: "✅ Published Patch 3!"
+          - name: cli-1.6.151
+            version: "1.6.151"
+            stdout: "✅ Published patch 3 (Android)!"
             expected: "3"
-          - name: old-cli-added-to-patch
-            version: 1.6.92
+          - name: cli-1.6.151-already-published
+            version: "1.6.151"
+            stdout: "Android already published as patch 3.\nNothing new to publish."
+            expected: "3"
+          - name: cli-1.6.151-added-to-patch
+            version: "1.6.151"
             stdout: "✅ Added x64 to Patch 3!"
             expected: "3"
-          - name: old-cli-none
-            version: 1.6.120
+          - name: cli-1.6.120-after-setup
+            version: "Shorebird Engine • revision abc\nShorebird 1.6.120"
+            stdout: "✅ Published Patch 3!"
+            expected: "3"
+          - name: cli-1.6.120-dry-run
+            version: "1.6.120"
+            args: "-vn"
+            stdout: "No issues detected."
+            expected: ""
+            succeeds: true
+          - name: cli-1.6.120-none
+            version: "1.6.120"
             stdout: "Nothing new to publish."
             expected: ""
 
@@ -168,16 +187,20 @@ jobs:
         shell: bash
         env:
           STUB_STDOUT: ${{ matrix.case.stdout }}
-          STUB_VERSION: ${{ matrix.case.version || '1.6.151' }}
+          STUB_VERSION: ${{ matrix.case.version || '1.6.152' }}
           STUB_EXIT: ${{ matrix.case.exit || 0 }}
         run: |
           mkdir -p "$RUNNER_TEMP/stub"
           printf '%s\n' "$STUB_STDOUT" > "$RUNNER_TEMP/stdout.txt"
-          printf '%s' "$STUB_VERSION" > "$RUNNER_TEMP/version.txt"
+          if [[ "$STUB_VERSION" == *Shorebird* ]]; then
+            printf '%s • git@github.com:shorebirdtech/shorebird.git\n' "$STUB_VERSION" > "$RUNNER_TEMP/version.txt"
+          else
+            printf 'Shorebird %s • git@github.com:shorebirdtech/shorebird.git\n' "$STUB_VERSION" > "$RUNNER_TEMP/version.txt"
+          fi
           printf '%s' "$STUB_EXIT" > "$RUNNER_TEMP/exit.txt"
           cat > "$RUNNER_TEMP/stub/shorebird" <<'STUB'
           #!/usr/bin/env bash
-          [[ "$1" == "--version" ]] && { echo "Shorebird $(cat "$RUNNER_TEMP/version.txt") • git@github.com:shorebirdtech/shorebird.git"; exit 0; }
+          [[ "$1" == "--version" ]] && { cat "$RUNNER_TEMP/version.txt"; exit 0; }
           echo "Building patch..." >&2
           cat "$RUNNER_TEMP/stdout.txt"
           exit "$(cat "$RUNNER_TEMP/exit.txt")"
@@ -190,6 +213,7 @@ jobs:
         id: shorebird-patch
         continue-on-error: true
         with:
+          args: ${{ matrix.case.args }}
           platform: android
           release-version: 1.0.0+1
 
@@ -199,10 +223,10 @@ jobs:
           EXPECTED: ${{ matrix.case.expected }}
           SUCCEEDS: ${{ matrix.case.expected != '' || matrix.case.succeeds == true }}
           OUTCOME: ${{ steps.shorebird-patch.outcome }}
-          PATCH_NUMBER: ${{ steps.shorebird-patch.outputs.patch-number }}
+          ACTUAL: ${{ steps.shorebird-patch.outputs.patch-number }}
         run: |
-          echo "outcome: $OUTCOME, patch-number: '$PATCH_NUMBER', expected: '$EXPECTED'"
-          [[ "$PATCH_NUMBER" == "$EXPECTED" ]]
+          echo "outcome: $OUTCOME, patch-number: '$ACTUAL', expected: '$EXPECTED'"
+          [[ "$ACTUAL" == "$EXPECTED" ]]
           if [[ "$SUCCEEDS" == true ]]; then [[ "$OUTCOME" == success ]]; else [[ "$OUTCOME" == failure ]]; fi
 
   zizmor:
