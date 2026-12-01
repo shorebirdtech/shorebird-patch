@@ -46,3 +46,7 @@ The action takes the following inputs:
 The actions outputs the following:
 
 - `patch-number`: The number of the patch that was successfully created. Empty when `args` includes `--dry-run`.
+
+## Requirements
+
+With Shorebird CLI 1.6.125 or newer, the action reads the patch number from `shorebird patch --json`, which needs `jq` on the runner. GitHub-hosted runners have it. Older CLIs are read as before, without `jq`.

@@ -65,33 +65,88 @@ runs:
           set -- --track "$SHOREBIRD_ACTION_TRACK" "$@"
         fi
 
-        # --dry-run validates without publishing, so there's no patch number
-        # to report. Flags after `--` go to Flutter, not shorebird.
-        DRY_RUN=false
-        for arg in "$@"; do
-          [[ "$arg" == "--" ]] && break
-          # -n may be grouped with other short flags, e.g. -vn.
-          [[ "$arg" == "--dry-run" || "$arg" =~ ^-[A-Za-z]*n[A-Za-z]*$ ]] && DRY_RUN=true
-        done
-
-        LOG="$RUNNER_TEMP/shorebird-patch.log"
-        shorebird patch "$SHOREBIRD_ACTION_PLATFORM" \
-          --release-version "$SHOREBIRD_ACTION_RELEASE_VERSION" \
-          "$@" \
-          | tee "$LOG"
-
-        if [[ "$DRY_RUN" == true ]]; then
-          echo "Dry run succeeded; no patch was published."
-          exit 0
+        # From CLI 1.6.125 (shorebird#3916), `--json` makes stdout one JSON
+        # result and sends the log to stderr. Older CLIs, whose patches the
+        # servers still accept, don't print that result, so for them the patch
+        # number is read from the log as before.
+        read -r SB_MAJOR SB_MINOR SB_PATCH <<< "$(shorebird --version | tr -d '\r' \
+          | sed -nE '1s/^Shorebird ([0-9]+)\.([0-9]+)\.([0-9]+).*/\1 \2 \3/p')" || true
+        JSON=true
+        if [[ -n "$SB_MAJOR" ]] && (( SB_MAJOR == 1 && (SB_MINOR < 6 || (SB_MINOR == 6 && SB_PATCH < 125)) )); then
+          JSON=false
         fi
 
-        # The patch number, from the first line naming one:
-        #   "✅ Published patch 1 (Android)!"  (CLI v1.6.150+)
-        #   "✅ Published Patch 1!"             (older CLIs)
-        #   "Android already published as patch 1."  (re-run of a commit
-        #     already patched, v1.6.150+; the CLI publishes nothing new)
-        #   "✅ Added x64 to Patch 1!"          (--add-to-patch)
-        PATCH_NUMBER="$( (grep -oEi "(published|published as|to) patch [0-9]+" "$LOG" || true) | head -n1 | grep -oE "[0-9]+$" || true)"
+        if [[ "$JSON" == true ]]; then
+          if ! command -v jq > /dev/null; then
+            echo "::error::jq is required to read the Shorebird CLI's --json result. GitHub-hosted runners have it; install it on self-hosted ones."
+            exit 1
+          fi
+
+          # Before "$@", so it stays ahead of a `--` that starts Flutter's args.
+          RESULT="$RUNNER_TEMP/shorebird-patch.json"
+          STATUS=0
+          shorebird patch "$SHOREBIRD_ACTION_PLATFORM" \
+            --release-version "$SHOREBIRD_ACTION_RELEASE_VERSION" \
+            --json \
+            "$@" \
+            > "$RESULT" || STATUS=$?
+          cat "$RESULT"
+
+          if ! jq -e 'type == "object" and has("status")' "$RESULT" > /dev/null 2>&1; then
+            # A failure that printed no result has said why in the log.
+            [[ "$STATUS" -ne 0 ]] && exit "$STATUS"
+            echo "::error::shorebird patch printed no --json result."
+            exit 1
+          fi
+          # `// empty` prints nothing for a missing field; tr drops the \r
+          # that jq on Windows may add.
+          field() { jq -r "$1 // empty" "$RESULT" | tr -d '\r'; }
+
+          if [[ "$STATUS" -ne 0 ]]; then
+            # The CLI prints its error only into the result under --json.
+            MESSAGE="$(field .error.message)"
+            MESSAGE="${MESSAGE//'%'/%25}"
+            MESSAGE="${MESSAGE//$'\n'/%0A}"
+            echo "::error::${MESSAGE:-shorebird patch failed with exit code $STATUS.}"
+            HINT="$(field .error.hint)"
+            [[ -n "$HINT" ]] && echo "$HINT"
+            exit "$STATUS"
+          fi
+
+          if [[ "$(field .data.dry_run)" == true ]]; then
+            echo "Dry run succeeded; no patch was published."
+            exit 0
+          fi
+
+          # The action patches one platform, so the result holds one patch.
+          # A re-run of a commit already patched reports that patch.
+          PATCH_NUMBER="$(field '.data.patches[0].patch_number')"
+        else
+          # --dry-run validates without publishing, so there's no patch number
+          # to report. Flags after `--` go to Flutter, not shorebird.
+          DRY_RUN=false
+          for arg in "$@"; do
+            [[ "$arg" == "--" ]] && break
+            # -n may be grouped with other short flags, e.g. -vn.
+            [[ "$arg" == "--dry-run" || "$arg" =~ ^-[A-Za-z]*n[A-Za-z]*$ ]] && DRY_RUN=true
+          done
+
+          LOG="$RUNNER_TEMP/shorebird-patch.log"
+          shorebird patch "$SHOREBIRD_ACTION_PLATFORM" \
+            --release-version "$SHOREBIRD_ACTION_RELEASE_VERSION" \
+            "$@" \
+            | tee "$LOG"
+
+          if [[ "$DRY_RUN" == true ]]; then
+            echo "Dry run succeeded; no patch was published."
+            exit 0
+          fi
+
+          # "✅ Published Patch 1!", or "✅ Added x64 to Patch 1!" for
+          # --add-to-patch, as CLIs before 1.6.125 print them.
+          PATCH_NUMBER="$( (grep -oEi "(published|to) patch [0-9]+" "$LOG" || true) | head -n1 | grep -oE "[0-9]+$" || true)"
+        fi
+
         if [[ -n "$PATCH_NUMBER" ]]; then
           echo "patch-number=$PATCH_NUMBER" >> "$GITHUB_OUTPUT"
         else

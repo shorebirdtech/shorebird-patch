@@ -25,47 +25,47 @@ jobs:
         case:
           - name: plain
             args: --verbose -- --dart-define=A=b
-            expected: "[patch][android][--release-version][1.0.0+1][--verbose][--][--dart-define=A=b]"
+            expected: "[patch][android][--release-version][1.0.0+1][--json][--verbose][--][--dart-define=A=b]"
           - name: double-quoted
             args: -- --dart-define="A=b"
-            expected: "[patch][android][--release-version][1.0.0+1][--][--dart-define=A=b]"
+            expected: "[patch][android][--release-version][1.0.0+1][--json][--][--dart-define=A=b]"
           - name: double-quoted-space
             args: -- --dart-define="A=b c"
-            expected: "[patch][android][--release-version][1.0.0+1][--][--dart-define=A=b c]"
+            expected: "[patch][android][--release-version][1.0.0+1][--json][--][--dart-define=A=b c]"
           - name: single-quoted-space
             args: -- --dart-define=MSG='hi there'
-            expected: "[patch][android][--release-version][1.0.0+1][--][--dart-define=MSG=hi there]"
+            expected: "[patch][android][--release-version][1.0.0+1][--json][--][--dart-define=MSG=hi there]"
           - name: literal-block
             args: |
               --verbose
               --track=beta
-            expected: "[patch][android][--release-version][1.0.0+1][--verbose][--track=beta]"
+            expected: "[patch][android][--release-version][1.0.0+1][--json][--verbose][--track=beta]"
           - name: line-continuation
             args: |
               --verbose \
                 --track=beta
-            expected: "[patch][android][--release-version][1.0.0+1][--verbose][--track=beta]"
+            expected: "[patch][android][--release-version][1.0.0+1][--json][--verbose][--track=beta]"
           - name: track
             args: --verbose
             track: stable
-            expected: "[patch][android][--release-version][1.0.0+1][--track][stable][--verbose]"
+            expected: "[patch][android][--release-version][1.0.0+1][--json][--track][stable][--verbose]"
           - name: track-and-args
             args: --track=beta
             track: stable
-            expected: "[patch][android][--release-version][1.0.0+1][--track][stable][--track=beta]"
+            expected: "[patch][android][--release-version][1.0.0+1][--json][--track][stable][--track=beta]"
           - name: empty
             args: ""
-            expected: "[patch][android][--release-version][1.0.0+1]"
+            expected: "[patch][android][--release-version][1.0.0+1][--json]"
           - name: unset-variable
             args: -- --dart-define=A=$SHOREBIRD_UNSET_TEST_VAR
-            expected: "[patch][android][--release-version][1.0.0+1][--][--dart-define=A=]"
+            expected: "[patch][android][--release-version][1.0.0+1][--json][--][--dart-define=A=]"
           - name: dry-run-grouped
             args: -vn
-            expected: "[patch][android][--release-version][1.0.0+1][-vn]"
+            expected: "[patch][android][--release-version][1.0.0+1][--json][-vn]"
             dry-run: true
           - name: dry-run
             args: --dry-run
-            expected: "[patch][android][--release-version][1.0.0+1][--dry-run]"
+            expected: "[patch][android][--release-version][1.0.0+1][--json][--dry-run]"
             dry-run: true
 
     name: args (${{ matrix.case.name }}, ${{ matrix.os }})
@@ -82,11 +82,13 @@ jobs:
           mkdir -p "$RUNNER_TEMP/stub"
           cat > "$RUNNER_TEMP/stub/shorebird" <<'STUB'
           #!/usr/bin/env bash
+          [[ "$1" == "--version" ]] && { echo "Shorebird 1.6.151 • git@github.com:shorebirdtech/shorebird.git"; exit 0; }
           printf '[%s]' "$@" > "$RUNNER_TEMP/argv.txt"
+          echo "Building patch..." >&2
           for arg in "$@"; do
-            [[ "$arg" == "--dry-run" || "$arg" == "-vn" ]] && { echo "No issues detected."; exit 0; }
+            [[ "$arg" == "--dry-run" || "$arg" == "-vn" ]] && { echo '{"status":"success","data":{"dry_run":true}}'; exit 0; }
           done
-          echo "✅ Published patch 3 (Android)!"
+          echo '{"status":"success","data":{"patches":[{"platform":"android","patch_number":3}]}}'
           STUB
           chmod +x "$RUNNER_TEMP/stub/shorebird"
           echo "$RUNNER_TEMP/stub" >> "$GITHUB_PATH"
@@ -116,30 +118,42 @@ jobs:
           [[ "$PATCH_NUMBER" == "$expected_number" ]]
 
   output:
-    # Pins how patch-number is read from each success line the CLI can print,
-    # using a stub `shorebird` that prints that line.
+    # Pins how patch-number is read from what the CLI prints, using a stub
+    # `shorebird` that reports `version` and prints `stdout` then exits with
+    # `exit`: the --json result from CLI 1.6.125 on, the log line before it.
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, ubuntu-latest, windows-latest]
         case:
           - name: published
-            line: "✅ Published patch 3 (Android)!"
-            expected: "3"
-          - name: published-old
-            line: "✅ Published Patch 3!"
-            expected: "3"
-          - name: published-two-platforms
-            line: "✅ Published patch 3 on release 1.0.0+1 (Android) and patch 4 on release 1.0.0+2 (iOS)!"
+            stdout: '{"status":"success","data":{"patches":[{"platform":"android","patch_number":3,"already_published":false}]},"meta":{"version":"1.6.151"}}'
             expected: "3"
           - name: already-published
-            line: "Android already published as patch 3."
+            stdout: '{"status":"success","data":{"patches":[{"platform":"android","patch_number":3,"already_published":true}]}}'
             expected: "3"
-          - name: added-to-patch
-            line: "✅ Added x64 to Patch 3!"
+          - name: dry-run
+            stdout: '{"status":"success","data":{"dry_run":true,"platform":"android"}}'
+            expected: ""
+            succeeds: true
+          - name: error
+            stdout: '{"status":"error","error":{"code":"precondition_failed","message":"No release found","hint":"Run shorebird release first."}}'
+            exit: 70
+            expected: ""
+          - name: no-result
+            stdout: "✅ Published patch 3 (Android)!"
+            expected: ""
+          - name: old-cli
+            version: 1.6.120
+            stdout: "✅ Published Patch 3!"
             expected: "3"
-          - name: none
-            line: "Nothing new to publish."
+          - name: old-cli-added-to-patch
+            version: 1.6.92
+            stdout: "✅ Added x64 to Patch 3!"
+            expected: "3"
+          - name: old-cli-none
+            version: 1.6.120
+            stdout: "Nothing new to publish."
             expected: ""
 
     name: output (${{ matrix.case.name }}, ${{ matrix.os }})
@@ -153,14 +167,20 @@ jobs:
       - name: 🪶 Stub Shorebird
         shell: bash
         env:
-          LINE: ${{ matrix.case.line }}
+          STUB_STDOUT: ${{ matrix.case.stdout }}
+          STUB_VERSION: ${{ matrix.case.version || '1.6.151' }}
+          STUB_EXIT: ${{ matrix.case.exit || 0 }}
         run: |
           mkdir -p "$RUNNER_TEMP/stub"
-          printf '%s\n' "$LINE" > "$RUNNER_TEMP/line.txt"
+          printf '%s\n' "$STUB_STDOUT" > "$RUNNER_TEMP/stdout.txt"
+          printf '%s' "$STUB_VERSION" > "$RUNNER_TEMP/version.txt"
+          printf '%s' "$STUB_EXIT" > "$RUNNER_TEMP/exit.txt"
           cat > "$RUNNER_TEMP/stub/shorebird" <<'STUB'
           #!/usr/bin/env bash
-          echo "Building patch..."
-          cat "$RUNNER_TEMP/line.txt"
+          [[ "$1" == "--version" ]] && { echo "Shorebird $(cat "$RUNNER_TEMP/version.txt") • git@github.com:shorebirdtech/shorebird.git"; exit 0; }
+          echo "Building patch..." >&2
+          cat "$RUNNER_TEMP/stdout.txt"
+          exit "$(cat "$RUNNER_TEMP/exit.txt")"
           STUB
           chmod +x "$RUNNER_TEMP/stub/shorebird"
           echo "$RUNNER_TEMP/stub" >> "$GITHUB_PATH"
@@ -177,12 +197,13 @@ jobs:
         shell: bash
         env:
           EXPECTED: ${{ matrix.case.expected }}
+          SUCCEEDS: ${{ matrix.case.expected != '' || matrix.case.succeeds == true }}
           OUTCOME: ${{ steps.shorebird-patch.outcome }}
           PATCH_NUMBER: ${{ steps.shorebird-patch.outputs.patch-number }}
         run: |
           echo "outcome: $OUTCOME, patch-number: '$PATCH_NUMBER', expected: '$EXPECTED'"
           [[ "$PATCH_NUMBER" == "$EXPECTED" ]]
-          if [[ -z "$EXPECTED" ]]; then [[ "$OUTCOME" == failure ]]; else [[ "$OUTCOME" == success ]]; fi
+          if [[ "$SUCCEEDS" == true ]]; then [[ "$OUTCOME" == success ]]; else [[ "$OUTCOME" == failure ]]; fi
 
   zizmor:
     runs-on: ubuntu-latest
