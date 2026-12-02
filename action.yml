@@ -85,10 +85,14 @@ runs:
           exit 0
         fi
 
-        GREP_MATCH="$(grep -m1 -Ei "Published Patch (.*)" "$LOG" || true)"
-        if [[ -n "$GREP_MATCH" ]]; then
-          # Strip the non-number characters from the line
-          PATCH_NUMBER="$(echo "$GREP_MATCH" | sed -E 's/^.+ Published Patch (.*)\!$/\1/')"
+        # The patch number, from the first line naming one:
+        #   "✅ Published patch 1 (Android)!"  (CLI v1.6.150+)
+        #   "✅ Published Patch 1!"             (older CLIs)
+        #   "Android already published as patch 1."  (re-run of a commit
+        #     already patched, v1.6.150+; the CLI publishes nothing new)
+        #   "✅ Added x64 to Patch 1!"          (--add-to-patch)
+        PATCH_NUMBER="$( (grep -oEi "(published|published as|to) patch [0-9]+" "$LOG" || true) | head -n1 | grep -oE "[0-9]+$" || true)"
+        if [[ -n "$PATCH_NUMBER" ]]; then
           echo "patch-number=$PATCH_NUMBER" >> "$GITHUB_OUTPUT"
         else
           echo "Failed to create patch"

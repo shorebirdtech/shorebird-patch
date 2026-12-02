@@ -86,7 +86,7 @@ jobs:
           for arg in "$@"; do
             [[ "$arg" == "--dry-run" || "$arg" == "-vn" ]] && { echo "No issues detected."; exit 0; }
           done
-          echo "✅ Published Patch 3!"
+          echo "✅ Published patch 3 (Android)!"
           STUB
           chmod +x "$RUNNER_TEMP/stub/shorebird"
           echo "$RUNNER_TEMP/stub" >> "$GITHUB_PATH"
@@ -114,6 +114,75 @@ jobs:
           expected_number="3"
           if [[ "$DRY_RUN" == true ]]; then expected_number=""; fi
           [[ "$PATCH_NUMBER" == "$expected_number" ]]
+
+  output:
+    # Pins how patch-number is read from each success line the CLI can print,
+    # using a stub `shorebird` that prints that line.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+        case:
+          - name: published
+            line: "✅ Published patch 3 (Android)!"
+            expected: "3"
+          - name: published-old
+            line: "✅ Published Patch 3!"
+            expected: "3"
+          - name: published-two-platforms
+            line: "✅ Published patch 3 on release 1.0.0+1 (Android) and patch 4 on release 1.0.0+2 (iOS)!"
+            expected: "3"
+          - name: already-published
+            line: "Android already published as patch 3."
+            expected: "3"
+          - name: added-to-patch
+            line: "✅ Added x64 to Patch 3!"
+            expected: "3"
+          - name: none
+            line: "Nothing new to publish."
+            expected: ""
+
+    name: output (${{ matrix.case.name }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: 📚 Git Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 🪶 Stub Shorebird
+        shell: bash
+        env:
+          LINE: ${{ matrix.case.line }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/stub"
+          printf '%s\n' "$LINE" > "$RUNNER_TEMP/line.txt"
+          cat > "$RUNNER_TEMP/stub/shorebird" <<'STUB'
+          #!/usr/bin/env bash
+          echo "Building patch..."
+          cat "$RUNNER_TEMP/line.txt"
+          STUB
+          chmod +x "$RUNNER_TEMP/stub/shorebird"
+          echo "$RUNNER_TEMP/stub" >> "$GITHUB_PATH"
+
+      - name: 🐦 Shorebird Patch
+        uses: $/
+        id: shorebird-patch
+        continue-on-error: true
+        with:
+          platform: android
+          release-version: 1.0.0+1
+
+      - name: 🚦 Assert Patch Number
+        shell: bash
+        env:
+          EXPECTED: ${{ matrix.case.expected }}
+          OUTCOME: ${{ steps.shorebird-patch.outcome }}
+          PATCH_NUMBER: ${{ steps.shorebird-patch.outputs.patch-number }}
+        run: |
+          echo "outcome: $OUTCOME, patch-number: '$PATCH_NUMBER', expected: '$EXPECTED'"
+          [[ "$PATCH_NUMBER" == "$EXPECTED" ]]
+          if [[ -z "$EXPECTED" ]]; then [[ "$OUTCOME" == failure ]]; else [[ "$OUTCOME" == success ]]; fi
 
   zizmor:
     runs-on: ubuntu-latest
