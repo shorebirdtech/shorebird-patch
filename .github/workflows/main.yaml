@@ -274,7 +274,7 @@ jobs:
           java-version: "17"
 
       - name: 🐦 Setup Shorebird
-        uses: shorebirdtech/setup-shorebird@8b1059ddb56a926f0146edf4133cc647775c162f # v1.4.1
+        uses: shorebirdtech/setup-shorebird@2735756df02d15fa193960618e941c3d2f22d867 # v1.5.0
 
       - name: ✨ Create New Flutter Project
         # With the Flutter that `shorebird release` builds with, not the newest
@@ -301,7 +301,7 @@ jobs:
         working-directory: e2e_test
 
       - name: 🐦 Shorebird Release
-        uses: shorebirdtech/shorebird-release@8605c991e8f513451c775ae3909984e9476748a2 # v1.0.1
+        uses: shorebirdtech/shorebird-release@a1cf9110be72c8488ed82e4e16bbb07fc5940158 # v1.0.2
         id: shorebird-release
         with:
           args: --verbose -- --build-name=${{ env.BUILD_NAME }} --build-number=${{ env.BUILD_NUMBER }}
