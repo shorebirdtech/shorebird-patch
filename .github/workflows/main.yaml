@@ -17,7 +17,8 @@ jobs:
   args:
     # Pins how `args` is split into arguments, using a stub `shorebird` that
     # records its argv. Must match v1.0.0, which interpolated args directly
-    # into the command line. Also covers --dry-run, which publishes nothing.
+    # into the command line. Also covers the --track stable the action adds
+    # when none is set, and --dry-run, which publishes nothing.
     strategy:
       fail-fast: false
       matrix:
@@ -25,16 +26,16 @@ jobs:
         case:
           - name: plain
             args: --verbose -- --dart-define=A=b
-            expected: "[patch][android][--release-version][1.0.0+1][--json][--verbose][--][--dart-define=A=b]"
+            expected: "[patch][android][--release-version][1.0.0+1][--json][--track][stable][--verbose][--][--dart-define=A=b]"
           - name: double-quoted
             args: -- --dart-define="A=b"
-            expected: "[patch][android][--release-version][1.0.0+1][--json][--][--dart-define=A=b]"
+            expected: "[patch][android][--release-version][1.0.0+1][--json][--track][stable][--][--dart-define=A=b]"
           - name: double-quoted-space
             args: -- --dart-define="A=b c"
-            expected: "[patch][android][--release-version][1.0.0+1][--json][--][--dart-define=A=b c]"
+            expected: "[patch][android][--release-version][1.0.0+1][--json][--track][stable][--][--dart-define=A=b c]"
           - name: single-quoted-space
             args: -- --dart-define=MSG='hi there'
-            expected: "[patch][android][--release-version][1.0.0+1][--json][--][--dart-define=MSG=hi there]"
+            expected: "[patch][android][--release-version][1.0.0+1][--json][--track][stable][--][--dart-define=MSG=hi there]"
           - name: literal-block
             args: |
               --verbose
@@ -53,12 +54,21 @@ jobs:
             args: --track=beta
             track: stable
             expected: "[patch][android][--release-version][1.0.0+1][--json][--track][stable][--track=beta]"
+          - name: channel-alias
+            args: --channel beta
+            expected: "[patch][android][--release-version][1.0.0+1][--json][--channel][beta]"
+          - name: add-to-patch
+            args: --add-to-patch=2
+            expected: "[patch][android][--release-version][1.0.0+1][--json][--add-to-patch=2]"
+          - name: track-to-flutter
+            args: -- --track=beta
+            expected: "[patch][android][--release-version][1.0.0+1][--json][--track][stable][--][--track=beta]"
           - name: empty
             args: ""
-            expected: "[patch][android][--release-version][1.0.0+1][--json]"
+            expected: "[patch][android][--release-version][1.0.0+1][--json][--track][stable]"
           - name: unset-variable
             args: -- --dart-define=A=$SHOREBIRD_UNSET_TEST_VAR
-            expected: "[patch][android][--release-version][1.0.0+1][--json][--][--dart-define=A=]"
+            expected: "[patch][android][--release-version][1.0.0+1][--json][--track][stable][--][--dart-define=A=]"
           - name: dry-run-grouped
             args: -vn
             expected: "[patch][android][--release-version][1.0.0+1][--json][-vn]"
