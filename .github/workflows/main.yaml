@@ -60,6 +60,23 @@ jobs:
           - name: add-to-patch
             args: --add-to-patch=2
             expected: "[patch][android][--release-version][1.0.0+1][--json][--add-to-patch=2]"
+          - name: add-to-patch-spaced
+            args: --add-to-patch 2
+            expected: "[patch][android][--release-version][1.0.0+1][--json][--add-to-patch][2]"
+          - name: channel-alias-equals
+            args: --channel=beta
+            expected: "[patch][android][--release-version][1.0.0+1][--json][--channel=beta]"
+          - name: staging
+            args: --staging
+            expected: "[patch][android][--release-version][1.0.0+1][--json][--staging]"
+          - name: short-option-value
+            args: -tmain
+            expected: "[patch][android][--release-version][1.0.0+1][--json][--track][stable][-tmain]"
+          - name: cli-1.6.151
+            version: "1.6.151"
+            args: --verbose
+            expected: "[patch][android][--release-version][1.0.0+1][--verbose]"
+            warns: true
           - name: track-to-flutter
             args: -- --track=beta
             expected: "[patch][android][--release-version][1.0.0+1][--json][--track][stable][--][--track=beta]"
@@ -92,9 +109,13 @@ jobs:
           mkdir -p "$RUNNER_TEMP/stub"
           cat > "$RUNNER_TEMP/stub/shorebird" <<'STUB'
           #!/usr/bin/env bash
-          [[ "$1" == "--version" ]] && { echo "Shorebird 1.6.152 • git@github.com:shorebirdtech/shorebird.git"; exit 0; }
+          [[ "$1" == "--version" ]] && { echo "Shorebird $STUB_VERSION • git@github.com:shorebirdtech/shorebird.git"; exit 0; }
           printf '[%s]' "$@" > "$RUNNER_TEMP/argv.txt"
+          # The action writes its summary before running the CLI.
+          cp "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/summary.txt"
+          printf '%s' "$DRY_RUN" > "$RUNNER_TEMP/env.txt"
           echo "Building patch..." >&2
+          [[ "$STUB_VERSION" == 1.6.151 ]] && { echo "✅ Published patch 3 (Android)!"; exit 0; }
           for arg in "$@"; do
             [[ "$arg" == "--dry-run" || "$arg" == "-vn" ]] && { echo '{"status":"success","data":{"dry_run":true}}'; exit 0; }
           done
@@ -106,6 +127,10 @@ jobs:
       - name: 🐦 Shorebird Patch
         uses: $/
         id: shorebird-patch
+        env:
+          STUB_VERSION: ${{ matrix.case.version || '1.6.152' }}
+          # A workflow's own variable, which must reach the build unchanged.
+          DRY_RUN: from-workflow
         with:
           args: ${{ matrix.case.args }}
           track: ${{ matrix.case.track }}
@@ -118,11 +143,18 @@ jobs:
           EXPECTED: ${{ matrix.case.expected }}
           PATCH_NUMBER: ${{ steps.shorebird-patch.outputs.patch-number }}
           DRY_RUN: ${{ matrix.case.dry-run == true }}
+          # The action warns whenever it adds the track itself.
+          WARNS: ${{ matrix.case.warns == true || (matrix.case.track == null && contains(matrix.case.expected, '[--track][stable]')) }}
         run: |
           actual="$(cat "$RUNNER_TEMP/argv.txt")"
           echo "expected: $EXPECTED"
           echo "actual:   $actual"
           [[ "$actual" == "$EXPECTED" ]]
+          warned=false
+          if grep -q "Set a track for this patch" "$RUNNER_TEMP/summary.txt"; then warned=true; fi
+          echo "warned: $warned, expected: $WARNS"
+          [[ "$warned" == "$WARNS" ]]
+          [[ "$(cat "$RUNNER_TEMP/env.txt")" == from-workflow ]]
           expected_number="3"
           if [[ "$DRY_RUN" == true ]]; then expected_number=""; fi
           [[ "$PATCH_NUMBER" == "$expected_number" ]]

@@ -38,8 +38,9 @@ The action takes the following inputs:
 - `release-version`: Which release version to patch.
   - Use `latest` to target the release that was most recently updated.
 - `track`: Which track to publish the patch to (e.g. `stable`, `beta`, `staging`, or a track you created).
-  - Always set it. Use `stable` to reach all users, or `staging` to test a patch before you promote it.
-  - Leaving it empty is deprecated: the patch goes to `stable` and the run shows a warning. The Shorebird CLI is moving to requiring a track when it can't ask for one.
+  - Set it for every new patch. Use `stable` for production, or `staging` to test a patch before you promote it.
+  - Publishing without a track, here or in `args`, is deprecated: the patch goes to `stable` and the run shows a warning. The Shorebird CLI is moving to requiring a track when it can't ask for one.
+  - Leave it empty with `--add-to-patch`, where the patch keeps the track it's on.
 - `working-directory`: Which directory to run `shorebird patch` in.
 
 ## Outputs
