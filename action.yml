@@ -17,7 +17,7 @@ inputs:
     description: The release version to patch (e.g. 1.0.0+1). Use "latest" to target the release that was most recently updated.
     required: true
   track:
-    description: The track to publish the patch to (e.g. stable, beta, staging). Empty leaves it to the CLI.
+    description: The track to publish the patch to (e.g. stable, beta, staging). Set it; empty is deprecated and publishes to stable, with a warning.
     required: false
     default: ""
   working-directory:
@@ -74,11 +74,55 @@ runs:
         read -r SB_MAJOR SB_MINOR SB_PATCH <<< "$(shorebird --version | tr -d '\r' \
           | sed -nE 's/^Shorebird ([0-9]+)\.([0-9]+)\.([0-9]+)( .*)?$/\1 \2 \3/p' | head -n1)" || true
         JSON=false
+        SHOREBIRD_ACTION_CURRENT_CLI=false
         if [[ -n "$SB_MAJOR" ]] && (( SB_MAJOR > 1 || (SB_MAJOR == 1 && (SB_MINOR > 6 || (SB_MINOR == 6 && SB_PATCH >= 152))) )); then
+          SHOREBIRD_ACTION_CURRENT_CLI=true
           if command -v jq > /dev/null; then
             JSON=true
           else
             echo "::warning::Install jq on this runner so the action can read the Shorebird CLI's --json result instead of its log."
+          fi
+        fi
+
+        # What args ask for. Flags after `--` go to Flutter, not shorebird. The
+        # names are prefixed because reassigning a variable the workflow
+        # exports would change it for the build too.
+        SHOREBIRD_ACTION_DRY_RUN=false
+        SHOREBIRD_ACTION_NEEDS_TRACK=true
+        for SHOREBIRD_ACTION_ARG in "$@"; do
+          case "$SHOREBIRD_ACTION_ARG" in
+            --) break ;;
+            --dry-run) SHOREBIRD_ACTION_DRY_RUN=true ;;
+            # --channel is the CLI's alias for --track, --staging its old
+            # spelling, and a patch being added to keeps its own track.
+            --track | --track=* | --channel | --channel=* | --staging | --add-to-patch | --add-to-patch=*)
+              SHOREBIRD_ACTION_NEEDS_TRACK=false ;;
+          esac
+          # -n may be grouped with the other short flags, e.g. -vn. Any other
+          # short option takes a value, e.g. -pandroid.
+          [[ "$SHOREBIRD_ACTION_ARG" =~ ^-[hv]*n[hvn]*$ ]] && SHOREBIRD_ACTION_DRY_RUN=true
+        done
+
+        # The CLI is moving to requiring --track when it can't ask. Until the
+        # workflow sets one, warn and pass the stable that the CLI defaults to
+        # today, so that change doesn't break the workflow. A dry run publishes
+        # nothing, so it needs no track; CLIs before 1.6.152 keep their default.
+        if [[ "$SHOREBIRD_ACTION_NEEDS_TRACK" == true && "$SHOREBIRD_ACTION_DRY_RUN" == false ]]; then
+          echo "::warning title=Set a track for this patch::This patch goes to stable, your production track, because no track is set. Add 'track: stable' to the shorebird-patch step to keep that, or 'track: staging' to test patches before promoting them. The Shorebird CLI is moving to requiring a track."
+          if [[ -n "$GITHUB_STEP_SUMMARY" ]]; then
+            cat >> "$GITHUB_STEP_SUMMARY" <<'SUMMARY'
+        ### Set a track for this patch
+
+        This patch goes to `stable`, your production track, because no track is set. The Shorebird CLI is moving to requiring one. Add it to your `shorebird-patch` step:
+
+        ```yaml
+        with:
+          track: stable # or staging, to test a patch before promoting it
+        ```
+        SUMMARY
+          fi
+          if [[ "$SHOREBIRD_ACTION_CURRENT_CLI" == true ]]; then
+            set -- --track stable "$@"
           fi
         fi
 
@@ -132,22 +176,15 @@ runs:
             fi
           fi
         else
-          # --dry-run validates without publishing, so there's nothing to
-          # report. Flags after `--` go to Flutter, not shorebird.
-          DRY_RUN=false
-          for arg in "$@"; do
-            [[ "$arg" == "--" ]] && break
-            # -n may be grouped with other short flags, e.g. -vn.
-            [[ "$arg" == "--dry-run" || "$arg" =~ ^-[A-Za-z]*n[A-Za-z]*$ ]] && DRY_RUN=true
-          done
-
           LOG="$RUNNER_TEMP/shorebird-patch.log"
           shorebird patch "$SHOREBIRD_ACTION_PLATFORM" \
             --release-version "$SHOREBIRD_ACTION_RELEASE_VERSION" \
             "$@" \
             | tee "$LOG"
 
-          if [[ "$DRY_RUN" == true ]]; then
+          # --dry-run validates without publishing, so there's nothing to
+          # report.
+          if [[ "$SHOREBIRD_ACTION_DRY_RUN" == true ]]; then
             echo "Dry run succeeded; no patch was published."
             exit 0
           fi
